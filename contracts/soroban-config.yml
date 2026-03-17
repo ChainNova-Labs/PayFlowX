@@ -1,0 +1,49 @@
+name: payflowx_contracts
+version: "1.0.0"
+description: "PayFlowX Stellar Smart Contracts for Payment Gateway and Subscription Management"
+
+dependencies:
+  - name: stellar-sdk
+    version: "^12.0.0"
+  - name: soroban-contract-sdk
+    version: "^1.0.0"
+
+contracts:
+  payment_gateway:
+    path: src/PaymentGateway.ts
+    type: contract
+    
+  subscription_manager:
+    path: src/SubscriptionManager.ts
+    type: contract
+    
+  escrow_service:
+    path: src/EscrowService.ts
+    type: contract
+    
+  treasury:
+    path: src/Treasury.ts
+    type: contract
+
+networks:
+  testnet:
+    friendbot_url: "https://friendbot.stellar.org"
+    rpc_url: "https://soroban-testnet.stellar.org"
+    network_passphrase: "Test SDF Network ; September 2015"
+    
+  mainnet:
+    rpc_url: "https://soroban.stellar.org"
+    network_passphrase: "Public Global Stellar Network ; September 2015"
+
+build:
+  target: "wasm32-unknown-unknown"
+  optimization_level: 3
+  
+test:
+  framework: "jest"
+  coverage: true
+  
+deploy:
+  auto_confirm: false
+  fee: 10000
+  timeout: 30

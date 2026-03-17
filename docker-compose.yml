@@ -1,0 +1,207 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: payflowx-postgres
+    environment:
+      POSTGRES_DB: payflowx
+      POSTGRES_USER: payflowx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payflowx123}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - payflowx-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payflowx"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: payflowx-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - payflowx-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Backend API Service
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: payflowx-backend
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://payflowx:${POSTGRES_PASSWORD:-payflowx123}@postgres:5432/payflowx
+      REDIS_URL: redis://redis:6379
+      STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+      STELLAR_NETWORK_PASSPHRASE: Test SDF Network ; September 2015
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key}
+      CORS_ORIGIN: http://localhost:3001,http://localhost:3002,http://localhost:3003
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    networks:
+      - payflowx-network
+    command: npm run dev
+
+  # Merchant Dashboard
+  merchant-dashboard:
+    build:
+      context: ./frontend/merchant-dashboard
+      dockerfile: Dockerfile
+    container_name: payflowx-merchant-dashboard
+    environment:
+      REACT_APP_API_URL: http://localhost:3000
+      REACT_APP_STELLAR_NETWORK: testnet
+      REACT_APP_CONTRACT_ADDRESS: ${PAYMENT_GATEWAY_CONTRACT_ADDRESS}
+    ports:
+      - "3001:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend/merchant-dashboard:/app
+      - /app/node_modules
+    networks:
+      - payflowx-network
+    command: npm start
+
+  # Payment Portal
+  payment-portal:
+    build:
+      context: ./frontend/payment-portal
+      dockerfile: Dockerfile
+    container_name: payflowx-payment-portal
+    environment:
+      REACT_APP_API_URL: http://localhost:3000
+      REACT_APP_STELLAR_NETWORK: testnet
+      REACT_APP_CONTRACT_ADDRESS: ${PAYMENT_GATEWAY_CONTRACT_ADDRESS}
+    ports:
+      - "3002:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend/payment-portal:/app
+      - /app/node_modules
+    networks:
+      - payflowx-network
+    command: npm start
+
+  # Admin Panel
+  admin-panel:
+    build:
+      context: ./frontend/admin-panel
+      dockerfile: Dockerfile
+    container_name: payflowx-admin-panel
+    environment:
+      REACT_APP_API_URL: http://localhost:3000
+      REACT_APP_STELLAR_NETWORK: testnet
+      REACT_APP_CONTRACT_ADDRESS: ${PAYMENT_GATEWAY_CONTRACT_ADDRESS}
+    ports:
+      - "3003:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend/admin-panel:/app
+      - /app/node_modules
+    networks:
+      - payflowx-network
+    command: npm start
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: payflowx-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./nginx/ssl:/etc/nginx/ssl
+    depends_on:
+      - backend
+      - merchant-dashboard
+      - payment-portal
+      - admin-panel
+    networks:
+      - payflowx-network
+
+  # Prometheus Monitoring
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: payflowx-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    networks:
+      - payflowx-network
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+
+  # Grafana Visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: payflowx-grafana
+    ports:
+      - "3004:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin123}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
+    depends_on:
+      - prometheus
+    networks:
+      - payflowx-network
+
+  # Stellar Testnet Friendbot (for development)
+  friendbot:
+    image: stellar/friendbot:latest
+    container_name: payflowx-friendbot
+    environment:
+      STELLAR_NETWORK_URL: https://horizon-testnet.stellar.org
+      FRIENDBOT_SECRET: ${FRIENDBOT_SECRET}
+    ports:
+      - "8000:8000"
+    networks:
+      - payflowx-network
+    profiles:
+      - development
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  payflowx-network:
+    driver: bridge
